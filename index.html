@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Juego de Control por Gestos</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🎮 Juego de Control por Gestos 🖐️</h1>
+            <div class="info">
+                <p>Mueve tu mano para controlar la pelota y atrapar las estrellas</p>
+            </div>
+        </div>
+
+        <div class="game-container">
+            <div class="score-panel">
+                <div class="score-item">
+                    <span class="label">Puntuación:</span>
+                    <span id="score" class="value">0</span>
+                </div>
+                <div class="score-item">
+                    <span class="label">Tiempo:</span>
+                    <span id="timer" class="value">60</span>
+                </div>
+                <div class="score-item">
+                    <span class="label">Nivel:</span>
+                    <span id="level" class="value">1</span>
+                </div>
+            </div>
+
+            <div class="canvas-wrapper">
+                <video id="video" class="input-video" autoplay playsinline></video>
+                <canvas id="output-canvas" class="output-canvas"></canvas>
+                <canvas id="game-canvas" class="game-canvas"></canvas>
+            </div>
+
+            <div class="controls">
+                <button id="startBtn" class="btn btn-primary">Iniciar Juego</button>
+                <button id="pauseBtn" class="btn btn-secondary" disabled>Pausar</button>
+                <button id="restartBtn" class="btn btn-secondary">Reiniciar</button>
+            </div>
+
+            <div class="status-panel">
+                <div id="status" class="status">Presiona "Iniciar Juego" para comenzar</div>
+                <div id="handStatus" class="hand-status">🖐️ Esperando mano...</div>
+            </div>
+        </div>
+
+        <div class="instructions">
+            <h2>Instrucciones</h2>
+            <ul>
+                <li>Permite el acceso a tu cámara web</li>
+                <li>Mueve tu mano frente a la cámara</li>
+                <li>La pelota azul seguirá el movimiento de tu mano</li>
+                <li>Atrapa las estrellas doradas para ganar puntos</li>
+                <li>Evita las bombas rojas (pierdes puntos)</li>
+                <li>¡Consigue la mayor puntuación antes de que se acabe el tiempo!</li>
+            </ul>
+        </div>
+    </div>
+
+    <script src="game.js"></script>
+</body>
+</html>
