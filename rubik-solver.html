@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Rubik's Cube Solver - Cámara AR</title>
+    <link rel="stylesheet" href="rubik-solver.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Header -->
+        <header class="header">
+            <h1>🎯 Rubik's Cube Solver</h1>
+            <p class="subtitle">Escanea tu cubo y sigue las instrucciones</p>
+        </header>
+
+        <!-- Main Content -->
+        <div class="main-content">
+            <!-- Camera Section -->
+            <div class="camera-section">
+                <div class="camera-container">
+                    <video id="video" autoplay playsinline></video>
+                    <canvas id="overlay-canvas"></canvas>
+
+                    <!-- Scanning Grid Overlay -->
+                    <div class="scan-grid" id="scan-grid">
+                        <div class="grid-row">
+                            <div class="grid-cell" data-pos="0"></div>
+                            <div class="grid-cell" data-pos="1"></div>
+                            <div class="grid-cell" data-pos="2"></div>
+                        </div>
+                        <div class="grid-row">
+                            <div class="grid-cell" data-pos="3"></div>
+                            <div class="grid-cell" data-pos="4"></div>
+                            <div class="grid-cell" data-pos="5"></div>
+                        </div>
+                        <div class="grid-row">
+                            <div class="grid-cell" data-pos="6"></div>
+                            <div class="grid-cell" data-pos="7"></div>
+                            <div class="grid-cell" data-pos="8"></div>
+                        </div>
+                    </div>
+
+                    <!-- Move Indicator Overlay -->
+                    <div class="move-indicator" id="move-indicator">
+                        <div class="arrow-container">
+                            <svg class="move-arrow" viewBox="0 0 100 100">
+                                <defs>
+                                    <marker id="arrowhead" markerWidth="10" markerHeight="7"
+                                            refX="9" refY="3.5" orient="auto">
+                                        <polygon points="0 0, 10 3.5, 0 7" fill="#00ff00"/>
+                                    </marker>
+                                </defs>
+                                <path id="arrow-path" d="" stroke="#00ff00" stroke-width="4"
+                                      fill="none" marker-end="url(#arrowhead)"/>
+                            </svg>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Camera Controls -->
+                <div class="camera-controls">
+                    <button id="btn-start-camera" class="btn btn-primary">
+                        📷 Iniciar Cámara
+                    </button>
+                    <button id="btn-capture" class="btn btn-secondary" disabled>
+                        📸 Capturar Cara
+                    </button>
+                    <select id="camera-select" class="camera-select">
+                        <option value="">Seleccionar cámara...</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Side Panel -->
+            <div class="side-panel">
+                <!-- Cube State Display -->
+                <div class="panel-section">
+                    <h3>📦 Estado del Cubo</h3>
+                    <div class="cube-net" id="cube-net">
+                        <!-- Up face -->
+                        <div class="net-face net-up" data-face="U">
+                            <div class="face-label">Arriba (U)</div>
+                            <div class="mini-grid"></div>
+                        </div>
+                        <!-- Middle row: Left, Front, Right, Back -->
+                        <div class="net-middle">
+                            <div class="net-face net-left" data-face="L">
+                                <div class="face-label">Izq (L)</div>
+                                <div class="mini-grid"></div>
+                            </div>
+                            <div class="net-face net-front" data-face="F">
+                                <div class="face-label">Frente (F)</div>
+                                <div class="mini-grid"></div>
+                            </div>
+                            <div class="net-face net-right" data-face="R">
+                                <div class="face-label">Der (R)</div>
+                                <div class="mini-grid"></div>
+                            </div>
+                            <div class="net-face net-back" data-face="B">
+                                <div class="face-label">Atrás (B)</div>
+                                <div class="mini-grid"></div>
+                            </div>
+                        </div>
+                        <!-- Down face -->
+                        <div class="net-face net-down" data-face="D">
+                            <div class="face-label">Abajo (D)</div>
+                            <div class="mini-grid"></div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Scan Progress -->
+                <div class="panel-section">
+                    <h3>📊 Progreso de Escaneo</h3>
+                    <div class="scan-progress">
+                        <div class="progress-item" data-face="F">
+                            <span class="face-indicator" style="background: green;"></span>
+                            Frente (F)
+                            <span class="status" id="status-F">⏳</span>
+                        </div>
+                        <div class="progress-item" data-face="B">
+                            <span class="face-indicator" style="background: blue;"></span>
+                            Atrás (B)
+                            <span class="status" id="status-B">⏳</span>
+                        </div>
+                        <div class="progress-item" data-face="U">
+                            <span class="face-indicator" style="background: white; border: 1px solid #333;"></span>
+                            Arriba (U)
+                            <span class="status" id="status-U">⏳</span>
+                        </div>
+                        <div class="progress-item" data-face="D">
+                            <span class="face-indicator" style="background: yellow;"></span>
+                            Abajo (D)
+                            <span class="status" id="status-D">⏳</span>
+                        </div>
+                        <div class="progress-item" data-face="L">
+                            <span class="face-indicator" style="background: orange;"></span>
+                            Izquierda (L)
+                            <span class="status" id="status-L">⏳</span>
+                        </div>
+                        <div class="progress-item" data-face="R">
+                            <span class="face-indicator" style="background: red;"></span>
+                            Derecha (R)
+                            <span class="status" id="status-R">⏳</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Instructions -->
+                <div class="panel-section">
+                    <h3>📝 Instrucciones</h3>
+                    <div class="instructions" id="instructions">
+                        <p class="instruction-step active">
+                            1. Inicia la cámara y coloca el cubo frente a ella
+                        </p>
+                        <p class="instruction-step">
+                            2. Alinea cada cara con la cuadrícula y captura
+                        </p>
+                        <p class="instruction-step">
+                            3. Escanea las 6 caras del cubo
+                        </p>
+                        <p class="instruction-step">
+                            4. Sigue las flechas para resolver el cubo
+                        </p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Solution Panel -->
+        <div class="solution-panel" id="solution-panel">
+            <h3>🧩 Solución</h3>
+            <div class="solution-controls">
+                <button id="btn-solve" class="btn btn-success" disabled>
+                    🚀 Resolver Cubo
+                </button>
+                <button id="btn-reset" class="btn btn-danger">
+                    🔄 Reiniciar
+                </button>
+                <button id="btn-demo" class="btn btn-info">
+                    🎮 Modo Demo
+                </button>
+            </div>
+
+            <!-- Current Move Display -->
+            <div class="current-move" id="current-move">
+                <div class="move-number">Paso <span id="step-number">0</span> de <span id="total-steps">0</span></div>
+                <div class="move-notation" id="move-notation">-</div>
+                <div class="move-description" id="move-description">
+                    Escanea el cubo para comenzar
+                </div>
+            </div>
+
+            <!-- Move Navigation -->
+            <div class="move-navigation">
+                <button id="btn-prev" class="btn btn-nav" disabled>
+                    ⬅️ Anterior
+                </button>
+                <button id="btn-next" class="btn btn-nav" disabled>
+                    Siguiente ➡️
+                </button>
+            </div>
+
+            <!-- Solution Sequence -->
+            <div class="solution-sequence" id="solution-sequence">
+                <!-- Moves will be displayed here -->
+            </div>
+        </div>
+
+        <!-- Manual Color Input (Alternative) -->
+        <div class="manual-input-panel" id="manual-input-panel">
+            <h3>✏️ Entrada Manual</h3>
+            <p>Si la cámara no detecta bien, puedes ingresar los colores manualmente:</p>
+            <div class="color-palette">
+                <button class="color-btn" data-color="W" style="background: white; border: 2px solid #333;">W</button>
+                <button class="color-btn" data-color="Y" style="background: yellow;">Y</button>
+                <button class="color-btn" data-color="R" style="background: red; color: white;">R</button>
+                <button class="color-btn" data-color="O" style="background: orange;">O</button>
+                <button class="color-btn" data-color="G" style="background: green; color: white;">G</button>
+                <button class="color-btn" data-color="B" style="background: blue; color: white;">B</button>
+            </div>
+            <div class="manual-face-selector">
+                <label>Cara actual:</label>
+                <select id="manual-face-select">
+                    <option value="F">Frente (F) - Verde</option>
+                    <option value="B">Atrás (B) - Azul</option>
+                    <option value="U">Arriba (U) - Blanco</option>
+                    <option value="D">Abajo (D) - Amarillo</option>
+                    <option value="L">Izquierda (L) - Naranja</option>
+                    <option value="R">Derecha (R) - Rojo</option>
+                </select>
+            </div>
+            <div class="manual-grid" id="manual-grid">
+                <!-- 3x3 clickable grid -->
+            </div>
+            <button id="btn-apply-manual" class="btn btn-primary">
+                ✅ Aplicar Cara
+            </button>
+        </div>
+    </div>
+
+    <!-- Toast Notifications -->
+    <div class="toast-container" id="toast-container"></div>
+
+    <script src="rubik-solver.js"></script>
+</body>
+</html>
