@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+    <title>Encarrila - Asistente para Adultos Mayores</title>
+    <link rel="stylesheet" href="encarrila.css">
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/hands.min.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils@0.3/camera_utils.min.js" crossorigin="anonymous"></script>
+</head>
+<body>
+    <!-- ===== PANTALLA PRINCIPAL: MOSAICO ===== -->
+    <div id="main-screen" class="screen active">
+        <header class="main-header">
+            <h1 class="app-title">Encarrila</h1>
+            <div class="header-actions">
+                <button id="btn-toggle-camera" class="icon-btn" title="Activar control por cámara">
+                    <span class="icon">📷</span>
+                </button>
+                <button id="btn-open-config" class="icon-btn" title="Configuración">
+                    <span class="icon">⚙️</span>
+                </button>
+            </div>
+        </header>
+
+        <div id="mosaic" class="mosaic-grid">
+            <!-- Tiles generados dinámicamente -->
+        </div>
+
+        <!-- Cursor virtual para control por cámara -->
+        <div id="camera-cursor" class="camera-cursor hidden">
+            <div class="cursor-dot"></div>
+            <div class="cursor-ring"></div>
+        </div>
+
+        <!-- Preview de cámara -->
+        <div id="camera-preview" class="camera-preview hidden">
+            <video id="camera-feed" autoplay playsinline></video>
+            <canvas id="camera-canvas"></canvas>
+        </div>
+    </div>
+
+    <!-- ===== PANTALLA DE CONFIRMACIÓN ===== -->
+    <div id="confirm-screen" class="screen">
+        <div class="confirm-card">
+            <div id="confirm-icon" class="confirm-icon"></div>
+            <h2 id="confirm-title" class="confirm-title"></h2>
+            <p id="confirm-desc" class="confirm-desc"></p>
+            <div class="confirm-actions">
+                <button id="btn-confirm-yes" class="btn btn-big btn-green">Sí, hacer esto</button>
+                <button id="btn-confirm-no" class="btn btn-big btn-red">No, volver</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ===== PANTALLA DE EJECUCIÓN ===== -->
+    <div id="executing-screen" class="screen">
+        <div class="executing-card">
+            <div class="spinner"></div>
+            <h2 id="executing-title">Enviando...</h2>
+            <p id="executing-detail"></p>
+        </div>
+    </div>
+
+    <!-- ===== PANTALLA DE RESULTADO ===== -->
+    <div id="result-screen" class="screen">
+        <div class="result-card">
+            <div id="result-icon" class="result-icon"></div>
+            <h2 id="result-title"></h2>
+            <p id="result-detail"></p>
+            <button id="btn-result-back" class="btn btn-big btn-blue">Volver al inicio</button>
+        </div>
+    </div>
+
+    <!-- ===== PANTALLA DE CONFIGURACIÓN ===== -->
+    <div id="config-screen" class="screen">
+        <header class="config-header">
+            <button id="btn-close-config" class="icon-btn">
+                <span class="icon">←</span>
+            </button>
+            <h1>Configuración</h1>
+        </header>
+
+        <div class="config-body">
+            <!-- Sección: Funciones activas -->
+            <section class="config-section">
+                <h2>Funciones del Mosaico</h2>
+                <p class="config-hint">Agregá funciones para que tu familiar las use fácilmente.</p>
+
+                <div id="config-tiles-list" class="config-tiles-list">
+                    <!-- Generado dinámicamente -->
+                </div>
+
+                <button id="btn-add-tile" class="btn btn-outline">+ Agregar función</button>
+            </section>
+
+            <!-- Modal para agregar/editar función -->
+            <div id="tile-editor-modal" class="modal hidden">
+                <div class="modal-content">
+                    <h3 id="editor-modal-title">Agregar función</h3>
+
+                    <label class="field-label">Tipo de función</label>
+                    <select id="editor-type" class="field-input">
+                        <option value="">Seleccionar...</option>
+                        <option value="whatsapp_call">Llamar por WhatsApp</option>
+                        <option value="whatsapp_message">Enviar mensaje por WhatsApp</option>
+                        <option value="alert_group">Avisar a varios (emergencia)</option>
+                        <option value="pedidosya">Pedir comida (PedidosYa)</option>
+                        <option value="pharmacy">Pedir medicamentos (Farmacia)</option>
+                        <option value="phone_call">Llamar por teléfono</option>
+                        <option value="open_url">Abrir página web</option>
+                    </select>
+
+                    <div id="editor-params" class="editor-params">
+                        <!-- Campos dinámicos según tipo -->
+                    </div>
+
+                    <label class="field-label">Nombre en el mosaico</label>
+                    <input type="text" id="editor-label" class="field-input" placeholder="Ej: Llamar a María">
+
+                    <label class="field-label">Color</label>
+                    <div id="editor-colors" class="color-picker">
+                        <button class="color-swatch" data-color="#4CAF50" style="background:#4CAF50"></button>
+                        <button class="color-swatch" data-color="#2196F3" style="background:#2196F3"></button>
+                        <button class="color-swatch" data-color="#FF9800" style="background:#FF9800"></button>
+                        <button class="color-swatch" data-color="#E91E63" style="background:#E91E63"></button>
+                        <button class="color-swatch" data-color="#9C27B0" style="background:#9C27B0"></button>
+                        <button class="color-swatch" data-color="#009688" style="background:#009688"></button>
+                        <button class="color-swatch" data-color="#795548" style="background:#795548"></button>
+                        <button class="color-swatch" data-color="#607D8B" style="background:#607D8B"></button>
+                    </div>
+
+                    <label class="field-label">Ícono</label>
+                    <div id="editor-icons" class="icon-picker">
+                        <!-- Generado dinámicamente según tipo -->
+                    </div>
+
+                    <div class="modal-actions">
+                        <button id="btn-editor-save" class="btn btn-green">Guardar</button>
+                        <button id="btn-editor-cancel" class="btn btn-outline">Cancelar</button>
+                        <button id="btn-editor-delete" class="btn btn-red hidden">Eliminar</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Sección: Configuración general -->
+            <section class="config-section">
+                <h2>Opciones generales</h2>
+
+                <div class="config-option">
+                    <label>Tamaño de los botones</label>
+                    <select id="config-tile-size" class="field-input">
+                        <option value="large">Grande (recomendado)</option>
+                        <option value="medium">Mediano</option>
+                        <option value="small">Pequeño</option>
+                    </select>
+                </div>
+
+                <div class="config-option">
+                    <label>Confirmar antes de ejecutar</label>
+                    <select id="config-confirm" class="field-input">
+                        <option value="always">Siempre (recomendado)</option>
+                        <option value="never">Nunca</option>
+                    </select>
+                </div>
+
+                <div class="config-option">
+                    <label>Tiempo de activación con cámara</label>
+                    <select id="config-dwell-time" class="field-input">
+                        <option value="2000">2 segundos</option>
+                        <option value="3000" selected>3 segundos (recomendado)</option>
+                        <option value="4000">4 segundos</option>
+                        <option value="5000">5 segundos</option>
+                    </select>
+                </div>
+            </section>
+
+            <!-- Sección: Exportar/Importar -->
+            <section class="config-section">
+                <h2>Respaldo</h2>
+                <div class="config-actions-row">
+                    <button id="btn-export-config" class="btn btn-outline">Exportar configuración</button>
+                    <button id="btn-import-config" class="btn btn-outline">Importar configuración</button>
+                    <input type="file" id="import-file-input" accept=".json" class="hidden">
+                </div>
+            </section>
+        </div>
+    </div>
+
+    <script src="encarrila.js"></script>
+</body>
+</html>
