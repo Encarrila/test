@@ -667,6 +667,59 @@ textarea.field-input {
     flex-shrink: 0;
 }
 
+/* ===== DWELL-CLICKABLE BUTTONS (camera mode) ===== */
+.dwell-clickable {
+    position: relative;
+    overflow: hidden;
+}
+
+.dwell-clickable .dwell-progress {
+    position: absolute;
+    bottom: 0;
+    left: 0;
+    height: 6px;
+    background: rgba(255,255,255,0.7);
+    border-radius: 0 3px 3px 0;
+    width: 0%;
+    transition: width linear;
+}
+
+.dwell-clickable.hovered {
+    outline: 3px solid rgba(255,255,255,0.6);
+    outline-offset: 2px;
+}
+
+/* ===== WA API CONFIG ===== */
+.wa-api-help {
+    margin-bottom: 12px;
+    font-size: 0.9rem;
+    color: var(--text-light);
+}
+
+.wa-api-help summary {
+    cursor: pointer;
+    color: #2196F3;
+    font-weight: 500;
+}
+
+.wa-api-steps {
+    margin: 8px 0 0 20px;
+    line-height: 1.6;
+}
+
+.wa-api-status {
+    font-weight: 600;
+    font-size: 0.9rem;
+}
+
+.wa-api-status.ok {
+    color: #4CAF50;
+}
+
+.wa-api-status.error {
+    color: #F44336;
+}
+
 /* ===== UTILITIES ===== */
 .hidden {
     display: none !important;

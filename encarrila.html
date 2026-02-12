@@ -27,17 +27,6 @@
             <!-- Tiles generados dinámicamente -->
         </div>
 
-        <!-- Cursor virtual para control por cámara -->
-        <div id="camera-cursor" class="camera-cursor hidden">
-            <div class="cursor-dot"></div>
-            <div class="cursor-ring"></div>
-        </div>
-
-        <!-- Preview de cámara -->
-        <div id="camera-preview" class="camera-preview hidden">
-            <video id="camera-feed" autoplay playsinline></video>
-            <canvas id="camera-canvas"></canvas>
-        </div>
     </div>
 
     <!-- ===== PANTALLA DE CONFIRMACIÓN ===== -->
@@ -47,8 +36,8 @@
             <h2 id="confirm-title" class="confirm-title"></h2>
             <p id="confirm-desc" class="confirm-desc"></p>
             <div class="confirm-actions">
-                <button id="btn-confirm-yes" class="btn btn-big btn-green">Sí, hacer esto</button>
-                <button id="btn-confirm-no" class="btn btn-big btn-red">No, volver</button>
+                <button id="btn-confirm-yes" class="btn btn-big btn-green dwell-clickable" data-dwell-id="confirm-yes">Sí, hacer esto</button>
+                <button id="btn-confirm-no" class="btn btn-big btn-red dwell-clickable" data-dwell-id="confirm-no">No, volver</button>
             </div>
         </div>
     </div>
@@ -68,7 +57,7 @@
             <div id="result-icon" class="result-icon"></div>
             <h2 id="result-title"></h2>
             <p id="result-detail"></p>
-            <button id="btn-result-back" class="btn btn-big btn-blue">Volver al inicio</button>
+            <button id="btn-result-back" class="btn btn-big btn-blue dwell-clickable" data-dwell-id="result-back">Volver al inicio</button>
         </div>
     </div>
 
@@ -175,6 +164,37 @@
                 </div>
             </section>
 
+            <!-- Sección: WhatsApp API -->
+            <section class="config-section">
+                <h2>WhatsApp automatizado</h2>
+                <p class="config-hint">
+                    Para que los mensajes de WhatsApp se envíen solos (sin pasos extra),
+                    configurá la API de WhatsApp Business. Sin esto, se abrirá WhatsApp
+                    y habrá que apretar "Enviar" manualmente.
+                </p>
+                <details class="wa-api-help">
+                    <summary>¿Cómo consigo estos datos?</summary>
+                    <ol class="wa-api-steps">
+                        <li>Ir a <strong>developers.facebook.com</strong> y crear una app tipo "Business"</li>
+                        <li>Agregar el producto "WhatsApp"</li>
+                        <li>En la sección WhatsApp &gt; API Setup, copiar el <strong>Phone Number ID</strong> y el <strong>Access Token</strong></li>
+                        <li>Agregar los teléfonos destino como contactos autorizados (en la versión de prueba)</li>
+                    </ol>
+                </details>
+
+                <label class="field-label">Phone Number ID</label>
+                <input type="text" id="config-wa-phone-id" class="field-input" placeholder="Ej: 1234567890">
+
+                <label class="field-label">Access Token</label>
+                <input type="password" id="config-wa-token" class="field-input" placeholder="Token de la API de WhatsApp">
+
+                <div class="config-option" style="margin-top:12px">
+                    <label>Estado</label>
+                    <span id="wa-api-status" class="wa-api-status">No configurado</span>
+                </div>
+                <button id="btn-test-wa-api" class="btn btn-outline" style="margin-top:8px">Probar conexión</button>
+            </section>
+
             <!-- Sección: Exportar/Importar -->
             <section class="config-section">
                 <h2>Respaldo</h2>
@@ -185,6 +205,16 @@
                 </div>
             </section>
         </div>
+    </div>
+
+    <!-- Cursor virtual y preview de cámara (fuera de screens para que estén siempre visibles) -->
+    <div id="camera-cursor" class="camera-cursor hidden">
+        <div class="cursor-dot"></div>
+        <div class="cursor-ring"></div>
+    </div>
+    <div id="camera-preview" class="camera-preview hidden">
+        <video id="camera-feed" autoplay playsinline></video>
+        <canvas id="camera-canvas"></canvas>
     </div>
 
     <script src="encarrila.js"></script>

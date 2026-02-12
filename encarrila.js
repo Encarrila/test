@@ -3,15 +3,82 @@
  *
  * Arquitectura:
  * - AutomationRegistry: funciones pre-armadas con sus definiciones de parámetros
+ * - WhatsAppAPI: envío directo de mensajes vía WhatsApp Business Cloud API
  * - ConfigManager: persistencia en localStorage, import/export
  * - MosaicRenderer: renderiza tiles en la pantalla principal
- * - CameraController: control de puntero vía MediaPipe Hands
+ * - CameraController: control de puntero vía MediaPipe Hands (funciona en todas las pantallas)
  * - ActionExecutor: ejecuta la acción asociada a cada tile
  * - ScreenManager: navegación entre pantallas
  */
 
 (function () {
     'use strict';
+
+    // =====================================================================
+    // WHATSAPP BUSINESS CLOUD API
+    // =====================================================================
+    const WhatsAppAPI = {
+        isConfigured() {
+            return !!(config.settings.waPhoneNumberId && config.settings.waAccessToken);
+        },
+
+        async sendMessage(phone, text) {
+            if (!this.isConfigured()) {
+                return { success: false, error: 'API no configurada' };
+            }
+
+            const cleanPhone = phone.replace(/[^0-9]/g, '');
+            const url = `https://graph.facebook.com/v21.0/${config.settings.waPhoneNumberId}/messages`;
+
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    headers: {
+                        'Authorization': `Bearer ${config.settings.waAccessToken}`,
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        messaging_product: 'whatsapp',
+                        to: cleanPhone,
+                        type: 'text',
+                        text: { body: text }
+                    })
+                });
+
+                const data = await resp.json();
+
+                if (resp.ok && data.messages && data.messages.length > 0) {
+                    return { success: true, messageId: data.messages[0].id };
+                } else {
+                    const errMsg = data.error?.message || 'Error desconocido';
+                    return { success: false, error: errMsg };
+                }
+            } catch (err) {
+                return { success: false, error: err.message };
+            }
+        },
+
+        async testConnection() {
+            if (!this.isConfigured()) {
+                return { success: false, error: 'Completá Phone Number ID y Access Token' };
+            }
+
+            const url = `https://graph.facebook.com/v21.0/${config.settings.waPhoneNumberId}`;
+            try {
+                const resp = await fetch(url, {
+                    headers: { 'Authorization': `Bearer ${config.settings.waAccessToken}` }
+                });
+                const data = await resp.json();
+                if (resp.ok && data.id) {
+                    return { success: true, name: data.verified_name || data.display_phone_number || 'OK' };
+                } else {
+                    return { success: false, error: data.error?.message || 'Token inválido' };
+                }
+            } catch (err) {
+                return { success: false, error: err.message };
+            }
+        }
+    };
 
     // =====================================================================
     // AUTOMATION REGISTRY - Funciones pre-desarrolladas
@@ -28,10 +95,12 @@
                     { key: 'phone', label: 'Teléfono (con código país)', type: 'tel', placeholder: 'Ej: 5491155551234', required: true }
                 ],
                 defaultLabel: (p) => `Llamar a ${p.name || '...'}`,
-                execute: (params) => {
+                async execute(params) {
+                    // WhatsApp calls can't be automated via API, use tel: as the most direct option
+                    // or open wa.me which is the closest to a WA call
                     const phone = params.phone.replace(/[^0-9]/g, '');
-                    window.open(`https://wa.me/${phone}`, '_blank');
-                    return { success: true, message: `Abriendo WhatsApp para llamar a ${params.name}` };
+                    window.location.href = `tel:${phone}`;
+                    return { success: true, message: `Llamando a ${params.name}...` };
                 }
             },
 
@@ -46,14 +115,25 @@
                     { key: 'message', label: 'Mensaje predefinido', type: 'textarea', placeholder: 'Ej: Hola, ¿cómo estás?', required: false }
                 ],
                 defaultLabel: (p) => `Mensaje a ${p.name || '...'}`,
-                execute: (params) => {
+                async execute(params) {
+                    const text = params.message || `Hola ${params.name}`;
+
+                    if (WhatsAppAPI.isConfigured()) {
+                        const result = await WhatsAppAPI.sendMessage(params.phone, text);
+                        if (result.success) {
+                            return { success: true, message: `Mensaje enviado a ${params.name} automáticamente` };
+                        }
+                        return { success: false, message: `Error al enviar: ${result.error}` };
+                    }
+
+                    // Fallback: open wa.me
                     const phone = params.phone.replace(/[^0-9]/g, '');
                     let url = `https://wa.me/${phone}`;
                     if (params.message) {
                         url += `?text=${encodeURIComponent(params.message)}`;
                     }
                     window.open(url, '_blank');
-                    return { success: true, message: `Abriendo WhatsApp para enviar mensaje a ${params.name}` };
+                    return { success: true, message: `Abriendo WhatsApp para ${params.name} (configurá la API para envío automático)` };
                 }
             },
 
@@ -67,20 +147,40 @@
                     { key: 'contacts', label: 'Contactos a avisar', type: 'contact_list', required: true }
                 ],
                 defaultLabel: () => 'Pedir ayuda',
-                execute: (params) => {
+                async execute(params) {
                     const contacts = params.contacts || [];
-                    const message = encodeURIComponent(params.message || 'Necesito ayuda');
-                    let opened = 0;
+                    const message = params.message || 'Necesito ayuda';
+
+                    if (WhatsAppAPI.isConfigured()) {
+                        let sent = 0;
+                        let errors = [];
+                        for (const contact of contacts) {
+                            const result = await WhatsAppAPI.sendMessage(contact.phone, message);
+                            if (result.success) {
+                                sent++;
+                            } else {
+                                errors.push(`${contact.name}: ${result.error}`);
+                            }
+                        }
+                        if (sent === contacts.length) {
+                            return { success: true, message: `Alerta enviada a ${sent} contacto(s) automáticamente` };
+                        } else if (sent > 0) {
+                            return { success: true, message: `Enviado a ${sent}/${contacts.length}. Errores: ${errors.join(', ')}` };
+                        }
+                        return { success: false, message: `No se pudo enviar: ${errors.join(', ')}` };
+                    }
+
+                    // Fallback
+                    const encoded = encodeURIComponent(message);
                     contacts.forEach((contact, i) => {
                         const phone = contact.phone.replace(/[^0-9]/g, '');
                         setTimeout(() => {
-                            window.open(`https://wa.me/${phone}?text=${message}`, '_blank');
-                        }, i * 800); // Escalonar para que el navegador no bloquee
-                        opened++;
+                            window.open(`https://wa.me/${phone}?text=${encoded}`, '_blank');
+                        }, i * 800);
                     });
                     return {
                         success: true,
-                        message: `Enviando alerta a ${opened} contacto(s) por WhatsApp`
+                        message: `Abriendo WhatsApp para ${contacts.length} contacto(s) (configurá la API para envío automático)`
                     };
                 }
             },
@@ -95,7 +195,7 @@
                     { key: 'url', label: 'Link directo (opcional)', type: 'url', placeholder: 'https://www.pedidosya.com.ar/...', required: false }
                 ],
                 defaultLabel: (p) => p.restaurant ? `Pedir ${p.restaurant}` : 'Pedir comida',
-                execute: (params) => {
+                async execute(params) {
                     if (params.url) {
                         window.open(params.url, '_blank');
                     } else {
@@ -119,7 +219,7 @@
                     { key: 'notify_name', label: 'Nombre del familiar', type: 'text', placeholder: 'Ej: Carlos', required: false }
                 ],
                 defaultLabel: () => 'Pedir medicamentos',
-                execute: (params) => {
+                async execute(params) {
                     if (params.url) {
                         window.open(params.url, '_blank');
                     } else if (params.pharmacy_name) {
@@ -128,14 +228,19 @@
                         window.open('https://www.pedidosya.com.ar/farmacias', '_blank');
                     }
 
-                    // Si configuró avisar a un familiar
+                    // Notify family member
                     if (params.notify_contact) {
-                        const phone = params.notify_contact.replace(/[^0-9]/g, '');
                         const med = params.medication || 'medicamentos';
-                        const msg = encodeURIComponent(`Hola ${params.notify_name || ''}, estoy pidiendo ${med} por la farmacia.`);
-                        setTimeout(() => {
-                            window.open(`https://wa.me/${phone}?text=${msg}`, '_blank');
-                        }, 1000);
+                        const msg = `Hola ${params.notify_name || ''}, estoy pidiendo ${med} por la farmacia.`;
+
+                        if (WhatsAppAPI.isConfigured()) {
+                            await WhatsAppAPI.sendMessage(params.notify_contact, msg);
+                        } else {
+                            const phone = params.notify_contact.replace(/[^0-9]/g, '');
+                            setTimeout(() => {
+                                window.open(`https://wa.me/${phone}?text=${encodeURIComponent(msg)}`, '_blank');
+                            }, 1000);
+                        }
                     }
                     return { success: true, message: 'Abriendo farmacia...' };
                 }
@@ -151,7 +256,7 @@
                     { key: 'phone', label: 'Teléfono', type: 'tel', placeholder: 'Ej: 1155551234', required: true }
                 ],
                 defaultLabel: (p) => `Llamar a ${p.name || '...'}`,
-                execute: (params) => {
+                async execute(params) {
                     window.location.href = `tel:${params.phone}`;
                     return { success: true, message: `Llamando a ${params.name}...` };
                 }
@@ -167,7 +272,7 @@
                     { key: 'url', label: 'Dirección web (URL)', type: 'url', placeholder: 'https://www.youtube.com', required: true }
                 ],
                 defaultLabel: (p) => `Abrir ${p.name || '...'}`,
-                execute: (params) => {
+                async execute(params) {
                     window.open(params.url, '_blank');
                     return { success: true, message: `Abriendo ${params.name}...` };
                 }
@@ -194,7 +299,9 @@
             settings: {
                 tileSize: 'large',
                 confirmBeforeExecute: 'always',
-                dwellTime: 3000
+                dwellTime: 3000,
+                waPhoneNumberId: '',
+                waAccessToken: ''
             }
         },
 
@@ -211,16 +318,16 @@
             return JSON.parse(JSON.stringify(this._default));
         },
 
-        save(config) {
+        save(cfg) {
             try {
-                localStorage.setItem(STORAGE_KEY, JSON.stringify(config));
+                localStorage.setItem(STORAGE_KEY, JSON.stringify(cfg));
             } catch (e) {
                 console.error('Error saving config:', e);
             }
         },
 
-        exportJSON(config) {
-            const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
+        exportJSON(cfg) {
+            const blob = new Blob([JSON.stringify(cfg, null, 2)], { type: 'application/json' });
             const url = URL.createObjectURL(blob);
             const a = document.createElement('a');
             a.href = url;
@@ -234,9 +341,9 @@
                 const reader = new FileReader();
                 reader.onload = (e) => {
                     try {
-                        const config = JSON.parse(e.target.result);
-                        if (config && Array.isArray(config.tiles)) {
-                            resolve(config);
+                        const cfg = JSON.parse(e.target.result);
+                        if (cfg && Array.isArray(cfg.tiles)) {
+                            resolve(cfg);
                         } else {
                             reject(new Error('Formato inválido'));
                         }
@@ -311,7 +418,9 @@
                 settings: {
                     tileSize: 'large',
                     confirmBeforeExecute: 'always',
-                    dwellTime: 3000
+                    dwellTime: 3000,
+                    waPhoneNumberId: '',
+                    waAccessToken: ''
                 }
             };
         }
@@ -361,8 +470,9 @@
 
             config.tiles.forEach((tile) => {
                 const el = document.createElement('div');
-                el.className = 'tile';
+                el.className = 'tile dwell-clickable';
                 el.dataset.tileId = tile.id;
+                el.dataset.dwellId = 'tile-' + tile.id;
                 el.style.background = tile.color || '#2196F3';
                 el.innerHTML = `
                     <div class="tile-icon">${tile.icon || '⚡'}</div>
@@ -406,27 +516,36 @@
         ScreenManager.show('confirm-screen');
     }
 
-    function executeTileAction(tile, typeDef) {
+    async function executeTileAction(tile, typeDef) {
         document.getElementById('executing-title').textContent = tile.label + '...';
         document.getElementById('executing-detail').textContent = '';
         ScreenManager.show('executing-screen');
 
-        setTimeout(() => {
-            try {
-                const result = typeDef.execute(tile.params);
-                showResult(result.success, result.message);
-            } catch (err) {
-                showResult(false, 'Ocurrió un error: ' + err.message);
-            }
-        }, 600);
+        try {
+            const result = await typeDef.execute(tile.params);
+            showResult(result.success, result.message);
+        } catch (err) {
+            showResult(false, 'Ocurrió un error: ' + err.message);
+        }
     }
+
+    let autoReturnTimer = null;
 
     function showResult(success, message) {
         document.getElementById('result-icon').textContent = success ? '✅' : '❌';
         document.getElementById('result-title').textContent = success ? '¡Listo!' : 'Error';
         document.getElementById('result-detail').textContent = message;
-        document.getElementById('btn-result-back').onclick = () => ScreenManager.show('main-screen');
+        document.getElementById('btn-result-back').onclick = () => {
+            clearTimeout(autoReturnTimer);
+            ScreenManager.show('main-screen');
+        };
         ScreenManager.show('result-screen');
+
+        // Auto-return to main screen after 5 seconds
+        clearTimeout(autoReturnTimer);
+        autoReturnTimer = setTimeout(() => {
+            ScreenManager.show('main-screen');
+        }, 5000);
     }
 
     // =====================================================================
@@ -449,12 +568,28 @@
         document.getElementById('config-tile-size').value = config.settings.tileSize;
         document.getElementById('config-confirm').value = config.settings.confirmBeforeExecute;
         document.getElementById('config-dwell-time').value = config.settings.dwellTime;
+        document.getElementById('config-wa-phone-id').value = config.settings.waPhoneNumberId || '';
+        document.getElementById('config-wa-token').value = config.settings.waAccessToken || '';
+        updateWaApiStatus();
     }
 
     function saveSettingsFromUI() {
         config.settings.tileSize = document.getElementById('config-tile-size').value;
         config.settings.confirmBeforeExecute = document.getElementById('config-confirm').value;
         config.settings.dwellTime = parseInt(document.getElementById('config-dwell-time').value, 10);
+        config.settings.waPhoneNumberId = document.getElementById('config-wa-phone-id').value.trim();
+        config.settings.waAccessToken = document.getElementById('config-wa-token').value.trim();
+    }
+
+    function updateWaApiStatus() {
+        const statusEl = document.getElementById('wa-api-status');
+        if (WhatsAppAPI.isConfigured()) {
+            statusEl.textContent = 'Configurado';
+            statusEl.className = 'wa-api-status ok';
+        } else {
+            statusEl.textContent = 'No configurado (se usará wa.me)';
+            statusEl.className = 'wa-api-status';
+        }
     }
 
     function renderConfigTilesList() {
@@ -684,6 +819,7 @@
 
     // =====================================================================
     // CAMERA CONTROLLER (MediaPipe Hands)
+    // Works across ALL screens: mosaic tiles + confirm buttons + result button
     // =====================================================================
     const CameraController = {
         hands: null,
@@ -794,42 +930,47 @@
             this.cursorEl.style.left = x + 'px';
             this.cursorEl.style.top = y + 'px';
 
-            // Highlight tile under cursor
-            document.querySelectorAll('.tile.hovered').forEach(t => t.classList.remove('hovered'));
+            // Highlight any dwell-clickable element under cursor
+            document.querySelectorAll('.dwell-clickable.hovered').forEach(t => t.classList.remove('hovered'));
             const el = document.elementFromPoint(x, y);
             if (el) {
-                const tile = el.closest('.tile');
-                if (tile) tile.classList.add('hovered');
+                const clickable = el.closest('.dwell-clickable');
+                if (clickable) clickable.classList.add('hovered');
             }
         },
 
         checkDwell(x, y) {
             const el = document.elementFromPoint(x, y);
-            const tileEl = el ? el.closest('.tile') : null;
+            // Find any dwell-clickable element (tiles, confirm buttons, result button)
+            const clickableEl = el ? el.closest('.dwell-clickable') : null;
 
-            if (!tileEl) {
+            if (!clickableEl) {
                 this.clearDwell();
                 return;
             }
 
-            const tileId = tileEl.dataset.tileId;
+            const dwellId = clickableEl.dataset.dwellId;
 
-            if (this.dwellTarget !== tileId) {
+            if (this.dwellTarget !== dwellId) {
                 this.clearDwell();
-                this.dwellTarget = tileId;
+                this.dwellTarget = dwellId;
                 this.dwellStart = Date.now();
 
-                const progress = tileEl.querySelector('.dwell-progress');
-                if (progress) {
-                    progress.style.transition = `width ${config.settings.dwellTime}ms linear`;
-                    progress.style.width = '100%';
+                // Show progress bar
+                let progress = clickableEl.querySelector('.dwell-progress');
+                if (!progress) {
+                    progress = document.createElement('div');
+                    progress.className = 'dwell-progress';
+                    clickableEl.appendChild(progress);
                 }
+                progress.style.transition = `width ${config.settings.dwellTime}ms linear`;
+                // Force reflow so the transition triggers from 0
+                progress.offsetWidth;
+                progress.style.width = '100%';
 
                 this.dwellTimer = setTimeout(() => {
-                    const tile = config.tiles.find(t => t.id === tileId);
-                    if (tile) {
-                        handleTileClick(tile);
-                    }
+                    // Activate the element
+                    clickableEl.click();
                     this.clearDwell();
                 }, config.settings.dwellTime);
             }
@@ -902,6 +1043,24 @@
                 alert('Error al importar: ' + err.message);
             }
             this.value = '';
+        });
+
+        // WhatsApp API test
+        document.getElementById('btn-test-wa-api').addEventListener('click', async () => {
+            saveSettingsFromUI();
+            ConfigManager.save(config);
+            const statusEl = document.getElementById('wa-api-status');
+            statusEl.textContent = 'Probando...';
+            statusEl.className = 'wa-api-status';
+
+            const result = await WhatsAppAPI.testConnection();
+            if (result.success) {
+                statusEl.textContent = `Conectado: ${result.name}`;
+                statusEl.className = 'wa-api-status ok';
+            } else {
+                statusEl.textContent = `Error: ${result.error}`;
+                statusEl.className = 'wa-api-status error';
+            }
         });
     }
 
