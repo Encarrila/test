@@ -6,7 +6,10 @@
  * - WhatsAppAPI: envío directo de mensajes vía WhatsApp Business Cloud API
  * - ConfigManager: persistencia en localStorage, import/export
  * - MosaicRenderer: renderiza tiles en la pantalla principal
- * - CameraController: control de puntero vía MediaPipe Hands (funciona en todas las pantallas)
+ * - CameraController: orquesta cámara + hand/gaze tracking
+ * - HandTracker: detección de mano (dedo índice) vía MediaPipe Hands
+ * - GazeTracker: seguimiento de mirada (iris) vía MediaPipe FaceMesh
+ * - DwellEngine: motor compartido de activación por permanencia
  * - ActionExecutor: ejecuta la acción asociada a cada tile
  * - ScreenManager: navegación entre pantallas
  */
@@ -96,8 +99,6 @@
                 ],
                 defaultLabel: (p) => `Llamar a ${p.name || '...'}`,
                 async execute(params) {
-                    // WhatsApp calls can't be automated via API, use tel: as the most direct option
-                    // or open wa.me which is the closest to a WA call
                     const phone = params.phone.replace(/[^0-9]/g, '');
                     window.location.href = `tel:${phone}`;
                     return { success: true, message: `Llamando a ${params.name}...` };
@@ -126,7 +127,6 @@
                         return { success: false, message: `Error al enviar: ${result.error}` };
                     }
 
-                    // Fallback: open wa.me
                     const phone = params.phone.replace(/[^0-9]/g, '');
                     let url = `https://wa.me/${phone}`;
                     if (params.message) {
@@ -170,7 +170,6 @@
                         return { success: false, message: `No se pudo enviar: ${errors.join(', ')}` };
                     }
 
-                    // Fallback
                     const encoded = encodeURIComponent(message);
                     contacts.forEach((contact, i) => {
                         const phone = contact.phone.replace(/[^0-9]/g, '');
@@ -228,7 +227,6 @@
                         window.open('https://www.pedidosya.com.ar/farmacias', '_blank');
                     }
 
-                    // Notify family member
                     if (params.notify_contact) {
                         const med = params.medication || 'medicamentos';
                         const msg = `Hola ${params.notify_name || ''}, estoy pidiendo ${med} por la farmacia.`;
@@ -299,7 +297,10 @@
             settings: {
                 tileSize: 'large',
                 confirmBeforeExecute: 'always',
+                inputMethod: 'hand',          // 'hand' | 'gaze'
                 dwellTime: 3000,
+                gazeSensitivity: 1.5,
+                smoothing: 0.3,
                 waPhoneNumberId: '',
                 waAccessToken: ''
             }
@@ -418,7 +419,10 @@
                 settings: {
                     tileSize: 'large',
                     confirmBeforeExecute: 'always',
+                    inputMethod: 'hand',
                     dwellTime: 3000,
+                    gazeSensitivity: 1.5,
+                    smoothing: 0.3,
                     waPhoneNumberId: '',
                     waAccessToken: ''
                 }
@@ -443,7 +447,6 @@
     let cameraActive = false;
     let editingTileId = null;
 
-    // If no tiles, load demo
     if (config.tiles.length === 0) {
         config = ConfigManager.loadDemoConfig();
         ConfigManager.save(config);
@@ -541,12 +544,352 @@
         };
         ScreenManager.show('result-screen');
 
-        // Auto-return to main screen after 5 seconds
         clearTimeout(autoReturnTimer);
         autoReturnTimer = setTimeout(() => {
             ScreenManager.show('main-screen');
         }, 5000);
     }
+
+    // =====================================================================
+    // DWELL ENGINE - Motor compartido de activación por permanencia
+    // =====================================================================
+    const DwellEngine = {
+        target: null,
+        timer: null,
+
+        update(x, y) {
+            const el = document.elementFromPoint(x, y);
+            const clickableEl = el ? el.closest('.dwell-clickable') : null;
+
+            // Highlight
+            document.querySelectorAll('.dwell-clickable.hovered').forEach(t => t.classList.remove('hovered'));
+            if (clickableEl) clickableEl.classList.add('hovered');
+
+            if (!clickableEl) {
+                this.clear();
+                return;
+            }
+
+            const dwellId = clickableEl.dataset.dwellId;
+
+            if (this.target !== dwellId) {
+                this.clear();
+                this.target = dwellId;
+
+                let progress = clickableEl.querySelector('.dwell-progress');
+                if (!progress) {
+                    progress = document.createElement('div');
+                    progress.className = 'dwell-progress';
+                    clickableEl.appendChild(progress);
+                }
+                const dwellMs = config.settings.dwellTime;
+                progress.style.transition = `width ${dwellMs}ms linear`;
+                progress.offsetWidth; // force reflow
+                progress.style.width = '100%';
+
+                this.timer = setTimeout(() => {
+                    clickableEl.click();
+                    this.clear();
+                }, dwellMs);
+            }
+        },
+
+        clear() {
+            if (this.timer) {
+                clearTimeout(this.timer);
+                this.timer = null;
+            }
+            this.target = null;
+
+            document.querySelectorAll('.dwell-progress').forEach(p => {
+                p.style.transition = 'none';
+                p.style.width = '0%';
+            });
+        }
+    };
+
+    // =====================================================================
+    // HAND TRACKER - MediaPipe Hands
+    // =====================================================================
+    const HandTracker = {
+        hands: null,
+
+        async init(videoEl, onPosition) {
+            if (typeof Hands === 'undefined') {
+                throw new Error('MediaPipe Hands no disponible');
+            }
+
+            this.hands = new Hands({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
+            });
+
+            this.hands.setOptions({
+                maxNumHands: 1,
+                modelComplexity: 1,
+                minDetectionConfidence: 0.7,
+                minTrackingConfidence: 0.5
+            });
+
+            this.hands.onResults((results) => {
+                if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+                    return;
+                }
+                const tip = results.multiHandLandmarks[0][8]; // index finger tip
+                const x = (1 - tip.x) * window.innerWidth;
+                const y = tip.y * window.innerHeight;
+                onPosition(x, y);
+            });
+
+            return this.hands;
+        },
+
+        async processFrame(videoEl) {
+            if (this.hands) {
+                await this.hands.send({ image: videoEl });
+            }
+        },
+
+        close() {
+            if (this.hands) {
+                this.hands.close();
+                this.hands = null;
+            }
+        }
+    };
+
+    // =====================================================================
+    // GAZE TRACKER - MediaPipe FaceMesh (iris landmarks)
+    // =====================================================================
+    const GazeTracker = {
+        faceMesh: null,
+        // Smoothing state
+        smoothX: 0.5,
+        smoothY: 0.5,
+
+        // FaceMesh iris & eye landmark indices
+        // Left iris center: 468, Left eye: outer 33, inner 133, top 159, bottom 145
+        // Right iris center: 473, Right eye: outer 362, inner 263, top 386, bottom 374
+        LEFT_IRIS: 468,
+        LEFT_EYE_OUTER: 33,
+        LEFT_EYE_INNER: 133,
+        LEFT_EYE_TOP: 159,
+        LEFT_EYE_BOTTOM: 145,
+        RIGHT_IRIS: 473,
+        RIGHT_EYE_OUTER: 362,
+        RIGHT_EYE_INNER: 263,
+        RIGHT_EYE_TOP: 386,
+        RIGHT_EYE_BOTTOM: 374,
+
+        async init(videoEl, onPosition) {
+            if (typeof FaceMesh === 'undefined') {
+                throw new Error('MediaPipe FaceMesh no disponible');
+            }
+
+            this.faceMesh = new FaceMesh({
+                locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4/${file}`
+            });
+
+            this.faceMesh.setOptions({
+                maxNumFaces: 1,
+                refineLandmarks: true, // needed for iris landmarks
+                minDetectionConfidence: 0.5,
+                minTrackingConfidence: 0.5
+            });
+
+            this.smoothX = 0.5;
+            this.smoothY = 0.5;
+
+            this.faceMesh.onResults((results) => {
+                if (!results.multiFaceLandmarks || results.multiFaceLandmarks.length === 0) {
+                    return;
+                }
+
+                const lm = results.multiFaceLandmarks[0];
+                const pos = this._computeGaze(lm);
+                if (pos) {
+                    onPosition(pos.x, pos.y);
+                }
+            });
+
+            return this.faceMesh;
+        },
+
+        _computeGaze(landmarks) {
+            const sensitivity = config.settings.gazeSensitivity || 1.5;
+            const smoothFactor = config.settings.smoothing || 0.3;
+
+            // Left eye gaze
+            const leftGaze = this._eyeGaze(
+                landmarks,
+                this.LEFT_IRIS,
+                this.LEFT_EYE_OUTER,
+                this.LEFT_EYE_INNER,
+                this.LEFT_EYE_TOP,
+                this.LEFT_EYE_BOTTOM
+            );
+
+            // Right eye gaze
+            const rightGaze = this._eyeGaze(
+                landmarks,
+                this.RIGHT_IRIS,
+                this.RIGHT_EYE_OUTER,
+                this.RIGHT_EYE_INNER,
+                this.RIGHT_EYE_TOP,
+                this.RIGHT_EYE_BOTTOM
+            );
+
+            if (!leftGaze || !rightGaze) return null;
+
+            // Average both eyes
+            let gazeX = (leftGaze.x + rightGaze.x) / 2;
+            let gazeY = (leftGaze.y + rightGaze.y) / 2;
+
+            // Apply sensitivity (amplify deviation from center)
+            gazeX = 0.5 + (gazeX - 0.5) * sensitivity;
+            gazeY = 0.5 + (gazeY - 0.5) * sensitivity;
+
+            // Clamp
+            gazeX = Math.max(0, Math.min(1, gazeX));
+            gazeY = Math.max(0, Math.min(1, gazeY));
+
+            // Smooth (exponential moving average)
+            this.smoothX = this.smoothX + smoothFactor * (gazeX - this.smoothX);
+            this.smoothY = this.smoothY + smoothFactor * (gazeY - this.smoothY);
+
+            // Mirror horizontally (camera is mirrored) and map to screen
+            const screenX = (1 - this.smoothX) * window.innerWidth;
+            const screenY = this.smoothY * window.innerHeight;
+
+            return { x: screenX, y: screenY };
+        },
+
+        _eyeGaze(landmarks, irisIdx, outerIdx, innerIdx, topIdx, bottomIdx) {
+            const iris = landmarks[irisIdx];
+            const outer = landmarks[outerIdx];
+            const inner = landmarks[innerIdx];
+            const top = landmarks[topIdx];
+            const bottom = landmarks[bottomIdx];
+
+            if (!iris || !outer || !inner || !top || !bottom) return null;
+
+            // Horizontal: iris position between outer and inner corners (0 = outer, 1 = inner)
+            const eyeWidth = inner.x - outer.x;
+            if (Math.abs(eyeWidth) < 0.001) return null;
+            const hRatio = (iris.x - outer.x) / eyeWidth;
+
+            // Vertical: iris position between top and bottom
+            const eyeHeight = bottom.y - top.y;
+            if (Math.abs(eyeHeight) < 0.001) return null;
+            const vRatio = (iris.y - top.y) / eyeHeight;
+
+            return { x: hRatio, y: vRatio };
+        },
+
+        async processFrame(videoEl) {
+            if (this.faceMesh) {
+                await this.faceMesh.send({ image: videoEl });
+            }
+        },
+
+        close() {
+            if (this.faceMesh) {
+                this.faceMesh.close();
+                this.faceMesh = null;
+            }
+        }
+    };
+
+    // =====================================================================
+    // CAMERA CONTROLLER - Orquesta cámara + tracker activo
+    // =====================================================================
+    const CameraController = {
+        camera: null,
+        active: false,
+        cursorEl: null,
+        previewEl: null,
+        videoEl: null,
+        activeTracker: null, // 'hand' | 'gaze'
+
+        init() {
+            this.cursorEl = document.getElementById('camera-cursor');
+            this.previewEl = document.getElementById('camera-preview');
+            this.videoEl = document.getElementById('camera-feed');
+        },
+
+        async toggle() {
+            if (this.active) {
+                this.stop();
+            } else {
+                await this.start();
+            }
+        },
+
+        _onPosition(x, y) {
+            this.cursorEl.style.left = x + 'px';
+            this.cursorEl.style.top = y + 'px';
+            DwellEngine.update(x, y);
+        },
+
+        async start() {
+            const method = config.settings.inputMethod || 'hand';
+
+            try {
+                // Initialize the selected tracker
+                if (method === 'gaze') {
+                    await GazeTracker.init(this.videoEl, (x, y) => this._onPosition(x, y));
+                    this.activeTracker = 'gaze';
+                    this.cursorEl.classList.add('gaze-mode');
+                } else {
+                    await HandTracker.init(this.videoEl, (x, y) => this._onPosition(x, y));
+                    this.activeTracker = 'hand';
+                    this.cursorEl.classList.remove('gaze-mode');
+                }
+
+                // Start camera
+                this.camera = new Camera(this.videoEl, {
+                    onFrame: async () => {
+                        if (this.activeTracker === 'gaze') {
+                            await GazeTracker.processFrame(this.videoEl);
+                        } else {
+                            await HandTracker.processFrame(this.videoEl);
+                        }
+                    },
+                    width: 320,
+                    height: 240
+                });
+
+                await this.camera.start();
+
+                this.active = true;
+                cameraActive = true;
+                this.cursorEl.classList.remove('hidden');
+                this.previewEl.classList.remove('hidden');
+                document.getElementById('btn-toggle-camera').classList.add('active');
+
+            } catch (err) {
+                console.error('Camera error:', err);
+                alert('No se pudo iniciar la cámara: ' + err.message);
+            }
+        },
+
+        stop() {
+            if (this.camera) {
+                this.camera.stop();
+                this.camera = null;
+            }
+            HandTracker.close();
+            GazeTracker.close();
+
+            this.active = false;
+            this.activeTracker = null;
+            cameraActive = false;
+            this.cursorEl.classList.add('hidden');
+            this.cursorEl.classList.remove('gaze-mode');
+            this.previewEl.classList.add('hidden');
+            document.getElementById('btn-toggle-camera').classList.remove('active');
+            DwellEngine.clear();
+        }
+    };
 
     // =====================================================================
     // CONFIG UI
@@ -567,7 +910,21 @@
     function applySettingsToUI() {
         document.getElementById('config-tile-size').value = config.settings.tileSize;
         document.getElementById('config-confirm').value = config.settings.confirmBeforeExecute;
-        document.getElementById('config-dwell-time').value = config.settings.dwellTime;
+        document.getElementById('config-input-method').value = config.settings.inputMethod || 'hand';
+
+        const dwellSec = (config.settings.dwellTime || 3000) / 1000;
+        const dwellRange = document.getElementById('config-dwell-time');
+        dwellRange.value = dwellSec;
+        document.getElementById('dwell-time-display').textContent = dwellSec + 's';
+
+        const gazeRange = document.getElementById('config-gaze-sensitivity');
+        gazeRange.value = config.settings.gazeSensitivity || 1.5;
+        document.getElementById('gaze-sensitivity-display').textContent = gazeRange.value + 'x';
+
+        const smoothRange = document.getElementById('config-smoothing');
+        smoothRange.value = config.settings.smoothing || 0.3;
+        document.getElementById('smoothing-display').textContent = smoothRange.value;
+
         document.getElementById('config-wa-phone-id').value = config.settings.waPhoneNumberId || '';
         document.getElementById('config-wa-token').value = config.settings.waAccessToken || '';
         updateWaApiStatus();
@@ -576,7 +933,10 @@
     function saveSettingsFromUI() {
         config.settings.tileSize = document.getElementById('config-tile-size').value;
         config.settings.confirmBeforeExecute = document.getElementById('config-confirm').value;
-        config.settings.dwellTime = parseInt(document.getElementById('config-dwell-time').value, 10);
+        config.settings.inputMethod = document.getElementById('config-input-method').value;
+        config.settings.dwellTime = parseFloat(document.getElementById('config-dwell-time').value) * 1000;
+        config.settings.gazeSensitivity = parseFloat(document.getElementById('config-gaze-sensitivity').value);
+        config.settings.smoothing = parseFloat(document.getElementById('config-smoothing').value);
         config.settings.waPhoneNumberId = document.getElementById('config-wa-phone-id').value.trim();
         config.settings.waAccessToken = document.getElementById('config-wa-token').value.trim();
     }
@@ -757,12 +1117,10 @@
         const typeDef = AutomationRegistry.getType(typeId);
         const params = {};
 
-        // Collect params
         document.querySelectorAll('#editor-params [data-param-key]').forEach(input => {
             params[input.dataset.paramKey] = input.value;
         });
 
-        // Collect contact list if present
         const contactRows = document.querySelectorAll('#contacts-list .contact-row');
         if (contactRows.length > 0) {
             const contacts = [];
@@ -818,180 +1176,6 @@
     }
 
     // =====================================================================
-    // CAMERA CONTROLLER (MediaPipe Hands)
-    // Works across ALL screens: mosaic tiles + confirm buttons + result button
-    // =====================================================================
-    const CameraController = {
-        hands: null,
-        camera: null,
-        active: false,
-        cursorEl: null,
-        previewEl: null,
-        videoEl: null,
-        canvasEl: null,
-        dwellTarget: null,
-        dwellStart: 0,
-        dwellTimer: null,
-
-        init() {
-            this.cursorEl = document.getElementById('camera-cursor');
-            this.previewEl = document.getElementById('camera-preview');
-            this.videoEl = document.getElementById('camera-feed');
-            this.canvasEl = document.getElementById('camera-canvas');
-        },
-
-        async toggle() {
-            if (this.active) {
-                this.stop();
-            } else {
-                await this.start();
-            }
-        },
-
-        async start() {
-            try {
-                if (typeof Hands === 'undefined') {
-                    alert('No se pudo cargar la librería de reconocimiento. Verificá tu conexión a internet.');
-                    return;
-                }
-
-                this.hands = new Hands({
-                    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands@0.4/${file}`
-                });
-
-                this.hands.setOptions({
-                    maxNumHands: 1,
-                    modelComplexity: 1,
-                    minDetectionConfidence: 0.7,
-                    minTrackingConfidence: 0.5
-                });
-
-                this.hands.onResults((results) => this.onResults(results));
-
-                this.camera = new Camera(this.videoEl, {
-                    onFrame: async () => {
-                        if (this.hands) {
-                            await this.hands.send({ image: this.videoEl });
-                        }
-                    },
-                    width: 320,
-                    height: 240
-                });
-
-                await this.camera.start();
-
-                this.active = true;
-                cameraActive = true;
-                this.cursorEl.classList.remove('hidden');
-                this.previewEl.classList.remove('hidden');
-                document.getElementById('btn-toggle-camera').classList.add('active');
-
-            } catch (err) {
-                console.error('Camera error:', err);
-                alert('No se pudo acceder a la cámara. Verificá los permisos.');
-            }
-        },
-
-        stop() {
-            if (this.camera) {
-                this.camera.stop();
-                this.camera = null;
-            }
-            if (this.hands) {
-                this.hands.close();
-                this.hands = null;
-            }
-            this.active = false;
-            cameraActive = false;
-            this.cursorEl.classList.add('hidden');
-            this.previewEl.classList.add('hidden');
-            document.getElementById('btn-toggle-camera').classList.remove('active');
-            this.clearDwell();
-        },
-
-        onResults(results) {
-            if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
-                return;
-            }
-
-            // Use index finger tip (landmark 8)
-            const hand = results.multiHandLandmarks[0];
-            const tip = hand[8];
-
-            // Mirror and map to screen coordinates
-            const x = (1 - tip.x) * window.innerWidth;
-            const y = tip.y * window.innerHeight;
-
-            this.moveCursor(x, y);
-            this.checkDwell(x, y);
-        },
-
-        moveCursor(x, y) {
-            this.cursorEl.style.left = x + 'px';
-            this.cursorEl.style.top = y + 'px';
-
-            // Highlight any dwell-clickable element under cursor
-            document.querySelectorAll('.dwell-clickable.hovered').forEach(t => t.classList.remove('hovered'));
-            const el = document.elementFromPoint(x, y);
-            if (el) {
-                const clickable = el.closest('.dwell-clickable');
-                if (clickable) clickable.classList.add('hovered');
-            }
-        },
-
-        checkDwell(x, y) {
-            const el = document.elementFromPoint(x, y);
-            // Find any dwell-clickable element (tiles, confirm buttons, result button)
-            const clickableEl = el ? el.closest('.dwell-clickable') : null;
-
-            if (!clickableEl) {
-                this.clearDwell();
-                return;
-            }
-
-            const dwellId = clickableEl.dataset.dwellId;
-
-            if (this.dwellTarget !== dwellId) {
-                this.clearDwell();
-                this.dwellTarget = dwellId;
-                this.dwellStart = Date.now();
-
-                // Show progress bar
-                let progress = clickableEl.querySelector('.dwell-progress');
-                if (!progress) {
-                    progress = document.createElement('div');
-                    progress.className = 'dwell-progress';
-                    clickableEl.appendChild(progress);
-                }
-                progress.style.transition = `width ${config.settings.dwellTime}ms linear`;
-                // Force reflow so the transition triggers from 0
-                progress.offsetWidth;
-                progress.style.width = '100%';
-
-                this.dwellTimer = setTimeout(() => {
-                    // Activate the element
-                    clickableEl.click();
-                    this.clearDwell();
-                }, config.settings.dwellTime);
-            }
-        },
-
-        clearDwell() {
-            if (this.dwellTimer) {
-                clearTimeout(this.dwellTimer);
-                this.dwellTimer = null;
-            }
-            this.dwellTarget = null;
-            this.dwellStart = 0;
-
-            document.querySelectorAll('.dwell-progress').forEach(p => {
-                p.style.transition = 'none';
-                p.style.width = '0%';
-            });
-        }
-    };
-
-    // =====================================================================
     // EVENT LISTENERS
     // =====================================================================
     function bindEvents() {
@@ -1024,6 +1208,17 @@
         // Color swatches
         document.querySelectorAll('#editor-colors .color-swatch').forEach(sw => {
             sw.addEventListener('click', () => renderColorPicker(sw.dataset.color));
+        });
+
+        // Range slider live updates
+        document.getElementById('config-dwell-time').addEventListener('input', function () {
+            document.getElementById('dwell-time-display').textContent = this.value + 's';
+        });
+        document.getElementById('config-gaze-sensitivity').addEventListener('input', function () {
+            document.getElementById('gaze-sensitivity-display').textContent = this.value + 'x';
+        });
+        document.getElementById('config-smoothing').addEventListener('input', function () {
+            document.getElementById('smoothing-display').textContent = this.value;
         });
 
         // Export/Import

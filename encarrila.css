@@ -689,6 +689,65 @@ textarea.field-input {
     outline-offset: 2px;
 }
 
+/* ===== GAZE CURSOR VARIANT ===== */
+.camera-cursor.gaze-mode .cursor-dot {
+    background: #2196F3;
+    box-shadow: 0 0 12px rgba(33,150,243,0.7);
+}
+
+.camera-cursor.gaze-mode .cursor-ring {
+    border-color: #2196F3;
+    width: 56px;
+    height: 56px;
+}
+
+/* ===== RANGE SLIDER CONFIG ===== */
+.range-with-value {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 180px;
+}
+
+.field-range {
+    flex: 1;
+    height: 6px;
+    -webkit-appearance: none;
+    appearance: none;
+    background: var(--bg-dark);
+    border-radius: 3px;
+    outline: none;
+}
+
+.field-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #2196F3;
+    cursor: pointer;
+    border: 2px solid var(--white);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+}
+
+.field-range::-moz-range-thumb {
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: #2196F3;
+    cursor: pointer;
+    border: 2px solid var(--white);
+    box-shadow: 0 2px 4px rgba(0,0,0,0.2);
+}
+
+.range-value {
+    font-weight: 600;
+    font-size: 0.95rem;
+    min-width: 36px;
+    text-align: center;
+    color: #2196F3;
+}
+
 /* ===== WA API CONFIG ===== */
 .wa-api-help {
     margin-bottom: 12px;
